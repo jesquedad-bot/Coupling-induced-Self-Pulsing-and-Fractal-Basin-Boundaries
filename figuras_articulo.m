@@ -67,19 +67,28 @@ if hay_res && hay_cont && isfield(C, 'Xmax')
         kk = repmat(k, 1, size(pp, 2));
         plot(kk(:), pp(:), '.', 'Color', 0.45*col(L,:) + 0.55, 'MarkerSize', 3);
     end
-    osc2 = C.Osc(:, 2);
+    % ramas del ciclo límite: cadena 1 (k creciente desde k_ini) y cadena 2
+    % (k decreciente desde k_baja); solo donde la oscilación se sostiene
+    osc1 = C.Osc(:, 1);  osc2 = C.Osc(:, 2);
     hc = zeros(1,3);
     for L = 1:3
-        xm = C.Xmax(:, 2, L);  xm(~osc2) = NaN;
-        hc(L) = plot(C.kg, xm, '-', 'Color', col(L,:), 'LineWidth', 2.2);
+        xm2 = C.Xmax(:, 2, L);  xm2(~osc2) = NaN;
+        xm1 = C.Xmax(:, 1, L);  xm1(~osc1) = NaN;
+        hc(L) = plot(C.kg, xm2, '-', 'Color', col(L,:), 'LineWidth', 2.2);
+        plot(C.kg, xm1, '-', 'Color', col(L,:), 'LineWidth', 2.2);
     end
     kf = linspace(0, 1, 501);  Xf = punto_fijo_edfl(kf);
     for L = 1:3, plot(kf, Xf(:, 2*L-1), '-', 'Color', col(L,:), 'LineWidth', 1.2); end
-    yl = ylim;
+    yl = ylim;  yl(1) = 0;  ylim(yl);
     if any(osc2)
         k_borde = min(C.kg(osc2));
-        plot([k_borde k_borde], [0 yl(2)], 'k:');
+        plot([k_borde k_borde], yl, 'k:');
         fprintf('  borde inferior del ciclo (continuación): k = %.3f\n', k_borde);
+    end
+    if any(osc1)
+        k_fin = max(C.kg(osc1));
+        plot([k_fin k_fin], yl, 'k:');
+        fprintf('  último k con ciclo (cadena 1, k creciente): k = %.3f\n', k_fin);
     end
     xlabel('k');  ylabel('maxima of x_j');
     legend(hc, nom, 'Location', 'northwest', 'Box', 'off');
@@ -126,9 +135,16 @@ if hay_res
     fprintf('Figura 5: exponente de Lyapunov y estado final...\n');
     h = figure('Name', 'Figure 5');  tam(h, ancho_completo, 10);
     ax = crear_ejes(2, 1, 1, 3.2);  hold on; box on
-    plot(k, R.lambda, 'k.', 'MarkerSize', 4);
+    lam_max_graf = 3000;                         % valores mayores se dibujan en el borde superior
+    lam_g = R.lambda(:);
+    arriba = lam_g > lam_max_graf;
+    plot(k(~arriba), lam_g(~arriba), 'k.', 'MarkerSize', 4);
+    plot(k(arriba), lam_max_graf*ones(nnz(arriba),1), 'r^', 'MarkerSize', 3, 'MarkerFaceColor', 'r');
     plot([0 1], [0 0], 'r--');
+    ylim([min(lam_g)*1.05, lam_max_graf*1.08]);
     xlabel('k');  ylabel('\lambda_{max} (s^{-1})');
+    fprintf('  Figura 5: %d valores de lambda > %d 1/s dibujados en el borde superior (máximo %.0f)\n', ...
+            nnz(arriba), lam_max_graf, max(lam_g));
     etiqueta_panel(ax, '(a)');
     ax = crear_ejes(2, 1, 2, 3.2);  hold on; box on
     % estados presentes, con nombres en inglés
@@ -158,13 +174,16 @@ if hay_res
     fprintf('Figura 6: atractores coexistentes en el mismo k (2 simulaciones)...\n');
     CI = condiciones_iniciales(P);
     % k del punto fijo: el de en medio entre los que caen al punto fijo con k > 0.1
+    % se busca un k de la zona biestable (k > 0.1), el más cercano a k_ref
+    k_ref   = 0.5405;
     cand_pf = find(R.din(:) == 0 & k > 0.1);
     if isempty(cand_pf), cand_pf = find(R.din(:) == 0); end
+    [~, ip] = sort(abs(k(cand_pf) - k_ref));  cand_pf = cand_pf(ip);
     cand_cl = find(R.din(:) == 1);
     if isempty(cand_pf) || isempty(cand_cl)
         fprintf('Figura 6 omitida: no hay punto fijo y ciclo en resultados.mat.\n');
     else
-        i_pf = cand_pf(ceil(end/2));
+        i_pf = cand_pf(1);
         k6   = R.k(i_pf);
         % CI del ciclo: la de los k más cercanos que, simulada en k6, oscile
         [~, ord] = sort(abs(k(cand_cl) - k6));
@@ -251,7 +270,7 @@ if hay_res
     end
     if any(osc)
         k_on = min(k(osc));
-        yl = ylim;  plot([k_on k_on], [0 yl(2)], 'k:');
+        yl = ylim;  plot([k_on k_on], yl, 'k:');
     else
         k_on = NaN;
     end
@@ -292,18 +311,24 @@ if exist(fm, 'file') && exist(fi, 'file')
 
     ax = crear_ejes(1, 2, 2);  hold on; box on
     f  = U.f(:);  e = U.eps_v(:);  N = U.N_ci;
+    if exist('robustez_incertidumbre_k0.4100.mat', 'file')
+        Rb = load('robustez_incertidumbre_k0.4100.mat');      % caso base, N = 8000
+        f = mean(Rb.R(1).inc, 1)';  e = Rb.eps_v(:);  N = Rb.R(1).N;
+    end
     sf = sqrt(f .* (1 - f) / N);
     if isfield(U, 'eps_ajuste_max'), emax = U.eps_ajuste_max; else, emax = 0.1; end
-    ok = (f * N >= 5) & (e <= emax);
+    emin = 1e-3;
+    ok = (f * N >= 5) & (e <= emax) & (e >= emin);
     he = errorbar(e, f, sf, 'ko');
     try, set(he, 'MarkerFaceColor', 'k'); catch, end
     set(gca, 'XScale', 'log', 'YScale', 'log');
     if nnz(ok) >= 2
-        [p, S] = polyfit(log10(e(ok)), log10(f(ok)), 1);
-        s_a = NaN;
-        if S.df > 0
-            Ri = inv(S.R);  Cv = (Ri * Ri') * S.normr^2 / S.df;  s_a = sqrt(Cv(1,1));
-        end
+        % ajuste ponderado con los errores binomiales
+        sy  = sf(ok) ./ (f(ok) * log(10));
+        A   = [log10(e(ok)), ones(nnz(ok), 1)];
+        Cv  = inv(A' * diag(1 ./ sy.^2) * A);
+        p   = (Cv * A' * diag(1 ./ sy.^2) * log10(f(ok)))';
+        s_a = sqrt(Cv(1,1));
         ee = logspace(log10(min(e(ok))), log10(max(e(ok))), 50);
         plot(ee, 10.^polyval(p, log10(ee)), 'r-');
         legend('f(\epsilon)', sprintf('fit: \\alpha = %.2f \\pm %.2f', p(1), s_a), ...
